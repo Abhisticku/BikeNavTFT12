@@ -233,12 +233,16 @@ public class NavService extends Service implements LocationListener {
             trip = String.format(Locale.US, "%.1f km   ETA %s", left / 1000, eta);
             info = String.format(Locale.US, "%.1f km left, arrive %s, %d km/h", left / 1000, eta, Math.round(l.getSpeed() * 3.6f));
         }
-        box(c, p, 4, 4, 172, 98);
+        c.save();
+        c.scale(0.8f, 0.8f, 4, 4);
+        p.setColor(Color.argb(175, 0, 70, 160)); c.drawRoundRect(new RectF(4, 4, 172, 98), 12, 12, p);
+        p.setColor(Color.WHITE);
         turnArrow(c, p, turn);
         p.setFakeBoldText(true); p.setTextSize(28); fit(c, p, dist, 62, 36, 106);
         p.setFakeBoldText(false); p.setTextSize(17); fit(c, p, turn, 62, 60, 106);
         p.setColor(Color.GRAY); c.drawRect(12, 69, 164, 70, p);
         p.setColor(Color.WHITE); p.setTextSize(15); fit(c, p, trip, 12, 90, 154);
+        c.restore();
 
         // signal, top right
         box(c, p, 278, 4, 316, 30);
@@ -252,23 +256,14 @@ public class NavService extends Service implements LocationListener {
             c.drawRect(284 + k * 8, 22 - k * 5, 290 + k * 8, 26, p);
         }
 
-        // compass
-        p.setColor(Color.rgb(0, 70, 160)); c.drawCircle(294, 140, 20, p);
-        c.save();
-        c.rotate(-heading, 294, 140);
-        p.setColor(Color.WHITE); p.setTextSize(11); c.drawText("N", 290, 131, p);
-        Path north = new Path();
-        north.moveTo(294, 134); north.lineTo(301, 154); north.lineTo(294, 149); north.lineTo(287, 154); north.close();
-        c.drawPath(north, p);
-        c.restore();
-
         // phone battery, bottom left
         int battery = getSystemService(android.os.BatteryManager.class).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
-        box(c, p, 4, 204, 92, 236);
+        p.setColor(Color.rgb(0, 40, 100)); p.setFakeBoldText(true);
         p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2);
         c.drawRoundRect(new RectF(14, 210, 26, 230), 3, 3, p);
         p.setStyle(Paint.Style.FILL);
         p.setTextSize(17); c.drawText(battery + "%", 36, 227, p);
+        p.setFakeBoldText(false);
 
         drawMusic(c, p);
         if (System.currentTimeMillis() < Alerts.until) {
@@ -278,7 +273,15 @@ public class NavService extends Service implements LocationListener {
         if (map == null || !mapError.isEmpty()) {
             p.setColor(Color.RED); p.setTextSize(13); c.drawText(mapError, 8, 196, p);
         }
-        return bmp;
+        // image brightness: 50 = unchanged, lower = darker, higher = lighter
+        float add = (getSharedPreferences("nav", 0).getInt("level", 50) - 50) * 1.6f;
+        if (add == 0) return bmp;
+        Paint lift = new Paint();
+        lift.setColorFilter(new ColorMatrixColorFilter(new float[]{
+                1, 0, 0, 0, add,  0, 1, 0, 0, add,  0, 0, 1, 0, add,  0, 0, 0, 1, 0}));
+        Bitmap out = Bitmap.createBitmap(320, 240, Bitmap.Config.RGB_565);
+        new Canvas(out).drawBitmap(bmp, 0, 0, lift);
+        return out;
     }
 
     void box(Canvas c, Paint p, int l, int t, int r, int b) {
@@ -307,6 +310,8 @@ public class NavService extends Service implements LocationListener {
     }
 
     // needs the same notification access as the alerts
+    String song = "";
+    long songStart;
     void drawMusic(Canvas c, Paint p) {
         try {
             for (android.media.session.MediaController m : getSystemService(android.media.session.MediaSessionManager.class)
@@ -319,6 +324,9 @@ public class NavService extends Service implements LocationListener {
                 String artist = d.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST);
                 Bitmap art = d.getBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART);
                 if (art == null) art = d.getBitmap(android.media.MediaMetadata.METADATA_KEY_ART);
+                long now = SystemClock.elapsedRealtime();
+                if (!title.equals(song)) { song = title; songStart = now; }
+                if ((now - songStart) % 30000 >= 10000) return;
                 box(c, p, 172, 188, 316, 236);
                 int x = 180;
                 if (art != null) { c.drawBitmap(art, null, new Rect(178, 193, 216, 231), p); x = 222; }

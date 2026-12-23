@@ -208,6 +208,9 @@ $('al').onclick=()=>App.allowAlerts();
 $('al').insertAdjacentHTML('afterend','<div id="als" style="margin-top:6px"></div>');
 setInterval(()=>{$('als').textContent=App.alertStatus();},3000);
 setInterval(()=>{if($('temp').textContent=='--')App.refreshWeather();},20000);
+box.insertAdjacentHTML('beforeend','<div style="margin-top:14px">Image brightness<br><input id="br" type="range" min="0" max="100" style="width:88%;accent-color:#f97316"></div>');
+$('br').value=App.getBright();
+$('br').oninput=()=>App.setBright(+$('br').value);
 $('loc').onclick=()=>App.locate();
 function located(t){$('pos').textContent=t;}
 setInterval(()=>{$('trip').textContent=App.info();},2000);

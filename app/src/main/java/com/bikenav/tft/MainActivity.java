@@ -63,8 +63,8 @@ public class MainActivity extends Activity {
         });
     }
 
-    @JavascriptInterface public int getBright() { return p.getInt("bright", 0); }
-    @JavascriptInterface public void setBright(int v) { p.edit().putInt("bright", v).apply(); }
+    @JavascriptInterface public int getBright() { return p.getInt("level", 50); }
+    @JavascriptInterface public void setBright(int v) { p.edit().putInt("level", v).apply(); }
     @JavascriptInterface public String getPlaces() { return p.getString("places", "[]"); }
     @JavascriptInterface public void setPlaces(String json) { p.edit().putString("places", json).apply(); }
     @JavascriptInterface public void go(String dest, String key) {
