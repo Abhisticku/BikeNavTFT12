@@ -132,7 +132,6 @@ public class NavService extends Service implements LocationListener {
                 c.setConnectTimeout(8000); c.setReadTimeout(8000);
                 int code = c.getResponseCode();
                 Bitmap m = code == 200 ? BitmapFactory.decodeStream(c.getInputStream()) : null;
-                if (m != null) m = dark(m);
                 if (m != null) synchronized (this) { map = m; mapLat = lat; mapLon = lon; }
                 mapError = m != null ? "" : "Map: HTTP " + code;
             } catch (Exception e) { mapError = "Map: " + e.getClass().getSimpleName(); }
@@ -190,7 +189,7 @@ public class NavService extends Service implements LocationListener {
         Bitmap bmp = Bitmap.createBitmap(320, 240, Bitmap.Config.RGB_565);
         Canvas c = new Canvas(bmp);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        c.drawColor(Color.rgb(12, 28, 58));
+        c.drawColor(Color.rgb(221, 221, 221));
         Location l = here;
         int i = 0;
         if (l != null) {
@@ -202,7 +201,7 @@ public class NavService extends Service implements LocationListener {
                 float[] m = px(new double[]{mapLat, mapLon}, lat, lon);
                 c.drawBitmap(map, m[0] - map.getWidth() / 2f, m[1] - map.getHeight() / 2f, p);
             }
-            p.setColor(Color.rgb(20, 150, 255)); p.setStrokeWidth(10); p.setStrokeCap(Paint.Cap.ROUND);
+            p.setColor(Color.BLUE); p.setStrokeWidth(10); p.setStrokeCap(Paint.Cap.ROUND);
             for (int k = 1; k < route.size(); k++) {
                 float[] a = px(route.get(k - 1), lat, lon), z = px(route.get(k), lat, lon);
                 c.drawLine(a[0], a[1], z[0], z[1], p);
@@ -242,6 +241,7 @@ public class NavService extends Service implements LocationListener {
         p.setColor(Color.WHITE); p.setTextSize(15); fit(c, p, trip, 12, 90, 154);
 
         // signal, top right
+        box(c, p, 278, 4, 316, 30);
         int bars = 0;
         if (Build.VERSION.SDK_INT >= 28) {
             android.telephony.SignalStrength signal = getSystemService(android.telephony.TelephonyManager.class).getSignalStrength();
@@ -253,7 +253,7 @@ public class NavService extends Service implements LocationListener {
         }
 
         // compass
-        p.setColor(Color.rgb(8, 16, 34)); c.drawCircle(294, 140, 20, p);
+        p.setColor(Color.rgb(0, 70, 160)); c.drawCircle(294, 140, 20, p);
         c.save();
         c.rotate(-heading, 294, 140);
         p.setColor(Color.WHITE); p.setTextSize(11); c.drawText("N", 290, 131, p);
@@ -276,13 +276,13 @@ public class NavService extends Service implements LocationListener {
             p.setColor(Color.WHITE); p.setTextSize(17); fit(c, p, Alerts.text, 12, 126, 240);
         }
         if (map == null || !mapError.isEmpty()) {
-            p.setColor(Color.YELLOW); p.setTextSize(13); c.drawText(mapError, 8, 196, p);
+            p.setColor(Color.RED); p.setTextSize(13); c.drawText(mapError, 8, 196, p);
         }
         return bmp;
     }
 
     void box(Canvas c, Paint p, int l, int t, int r, int b) {
-        p.setColor(Color.rgb(8, 16, 34)); c.drawRoundRect(new RectF(l, t, r, b), 12, 12, p);
+        p.setColor(Color.rgb(0, 70, 160)); c.drawRoundRect(new RectF(l, t, r, b), 12, 12, p);
         p.setColor(Color.WHITE);
     }
 
@@ -304,23 +304,6 @@ public class NavService extends Service implements LocationListener {
         head.moveTo(34, 14); head.lineTo(45, 29); head.lineTo(23, 29); head.close();
         c.drawPath(head, p);
         c.restore();
-    }
-
-    // turns the light Mappls picture into a dark navy map
-    static Bitmap dark(Bitmap m) {
-        int w = m.getWidth(), h = m.getHeight();
-        int[] px = new int[w * h];
-        m.getPixels(px, 0, w, 0, 0, w, h);
-        for (int k = 0; k < px.length; k++) {
-            int r = Color.red(px[k]), g = Color.green(px[k]), b = Color.blue(px[k]);
-            if (r > 200 && g > 180 && b < 200) px[k] = 0xFF5A78B4;          // main roads
-            else if (r > 243 && g > 243 && b > 243) px[k] = 0xFF3E5A8C;     // small roads
-            else if (g > r + 10 && g > b + 5) px[k] = 0xFF17483F;           // green areas
-            else if (b > r + 30) px[k] = 0xFF0A3A70;                        // water
-            else if (r + g + b < 420) px[k] = 0xFFB4C3DC;                   // names
-            else px[k] = 0xFF0C1C3A;                                        // background
-        }
-        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
     }
 
     // needs the same notification access as the alerts
