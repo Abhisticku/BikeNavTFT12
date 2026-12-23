@@ -1,0 +1,360 @@
+package com.bikenav.tft;
+import android.app.*;
+import android.content.*;
+import android.graphics.*;
+import android.location.*;
+import android.os.*;
+import org.json.*;
+import java.io.*;
+import java.net.*;
+import java.util.*;
+
+public class NavService extends Service implements LocationListener {
+    static final double MPP = 1.09;   // metres per map pixel, needs calibration
+    static volatile boolean running, refresh, linked;
+    static volatile String info = "";
+    double secPerMetre;
+    volatile boolean run = true;
+    volatile Location here;
+    volatile DataOutputStream out;
+    ServerSocket server;
+    PowerManager.WakeLock lock;
+    String key, dest, status = "Waiting for GPS";
+    List<double[]> route = new ArrayList<>(), turns = new ArrayList<>();   // {lat,lon}, {index}
+    List<String> words = new ArrayList<>();
+    Bitmap map; double mapLat, mapLon; long mapTry, routeTry;
+    float heading;
+    volatile String mapError = "Map loading...";
+
+    public IBinder onBind(Intent i) { return null; }
+
+    public int onStartCommand(Intent i, int f, int id) {
+        running = true;
+        if (server != null) return START_NOT_STICKY;
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.createNotificationChannel(new NotificationChannel("n", "Navigation", NotificationManager.IMPORTANCE_LOW));
+        startForeground(1, new Notification.Builder(this, "n").setContentTitle("BikeNav running")
+                .setSmallIcon(android.R.drawable.ic_menu_mylocation).build());
+        lock = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "bikenav:run");
+        lock.acquire();
+        SharedPreferences p = getSharedPreferences("nav", 0);
+        Net.start(this);
+        key = p.getString("key", ""); dest = p.getString("dest", "");
+        try {
+            if (dest.equals(p.getString("savedDest", ""))) parse(p.getString("route", ""));
+        } catch (Exception e) { route.clear(); }
+        try {
+            getSystemService(LocationManager.class).requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0, this, Looper.getMainLooper());
+            server = new ServerSocket(5000);
+            try {
+                getSystemService(LocationManager.class).requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 3000, 0, this, Looper.getMainLooper());
+            } catch (Exception e) {}
+        } catch (Exception e) { stopSelf(); return START_NOT_STICKY; }
+        new Thread(() -> {
+            while (run) try {
+                Socket s = server.accept();
+                s.setTcpNoDelay(true);
+                out = new DataOutputStream(new BufferedOutputStream(s.getOutputStream()));
+            } catch (Exception e) { SystemClock.sleep(500); }
+        }).start();
+        new Thread(this::loop).start();
+        new Thread(() -> { while (run) { fetch(); SystemClock.sleep(2000); } }).start();
+        return START_NOT_STICKY;
+    }
+
+    public void onLocationChanged(Location l) {
+        // prefer GPS: ignore network fixes while GPS is recent
+        if (here != null && LocationManager.NETWORK_PROVIDER.equals(l.getProvider())
+                && LocationManager.GPS_PROVIDER.equals(here.getProvider()) && l.getTime() - here.getTime() < 10000) return;
+        // skip rough fixes while a recent accurate one exists
+        if (here != null && l.getAccuracy() > 50 && here.getAccuracy() <= 50 && l.getTime() - here.getTime() < 10000) return;
+        if (l.hasBearing() && l.getSpeed() > 1.5f) heading = l.getBearing();
+        here = l;
+    }
+    public void onProviderEnabled(String s) {}
+    public void onProviderDisabled(String s) {}
+    public void onStatusChanged(String s, int a, Bundle b) {}
+
+    static float dist(double a, double b, double c, double d) {
+        float[] r = new float[1];
+        Location.distanceBetween(a, b, c, d, r);
+        return r[0];
+    }
+    int nearest(double lat, double lon) {
+        int best = 0; float m = Float.MAX_VALUE;
+        for (int i = 0; i < route.size(); i++) {
+            float d = dist(lat, lon, route.get(i)[0], route.get(i)[1]);
+            if (d < m) { m = d; best = i; }
+        }
+        return best;
+    }
+    InputStream open(String u) throws Exception {
+        HttpURLConnection c = Net.open(u);
+        c.setConnectTimeout(8000); c.setReadTimeout(8000);
+        if (c.getResponseCode() != 200) throw new IOException("HTTP " + c.getResponseCode());
+        return c.getInputStream();
+    }
+
+    // network work: route (first time or off route) and map picture
+    void fetch() {
+        Location l = here;
+        if (l == null) return;
+        if (refresh) { refresh = false; mapTry = 0; synchronized (this) { map = null; } }
+        double lat = l.getLatitude(), lon = l.getLongitude();
+        long now = SystemClock.elapsedRealtime();
+        try {
+            boolean off;
+            synchronized (this) {
+                off = route.isEmpty();
+                if (!off) { double[] q = route.get(nearest(lat, lon)); off = dist(lat, lon, q[0], q[1]) > 80; }
+            }
+            if (off && now - routeTry > 30000) {
+                routeTry = now;
+                String[] d = dest.split(",");
+                String url = "https://route.mappls.com/route/direction/route_adv/biking/" + lon + "," + lat + ";" + d[1] + "," + d[0]
+                        + "?geometries=polyline&overview=full&steps=true&access_token=" + key;
+                StringBuilder s = new StringBuilder();
+                try (BufferedReader r = new BufferedReader(new InputStreamReader(open(url)))) {
+                    String line;
+                    while ((line = r.readLine()) != null) s.append(line);
+                }
+                parse(s.toString());
+                getSharedPreferences("nav", 0).edit().putString("route", s.toString()).putString("savedDest", dest).apply();
+            }
+            status = "";
+        } catch (Exception e) { status = "Net: " + e.getMessage(); }
+        // map picture is separate, so a route error cannot block it
+        if ((map == null || dist(lat, lon, mapLat, mapLon) > 80) && now - mapTry > 10000) {
+            mapTry = now;
+            try {
+                HttpURLConnection c = Net.open("https://tile.mappls.com/map/raster_tile/still_image?center=" + lat + "," + lon
+                        + "&zoom=16&size=400x400&ssf=1&access_token=" + key);
+                c.setConnectTimeout(8000); c.setReadTimeout(8000);
+                int code = c.getResponseCode();
+                Bitmap m = code == 200 ? BitmapFactory.decodeStream(c.getInputStream()) : null;
+                if (m != null) m = dark(m);
+                if (m != null) synchronized (this) { map = m; mapLat = lat; mapLon = lon; }
+                mapError = m != null ? "" : "Map: HTTP " + code;
+            } catch (Exception e) { mapError = "Map: " + e.getClass().getSimpleName(); }
+        }
+    }
+
+    synchronized void parse(String json) throws Exception {
+        JSONObject r = new JSONObject(json).getJSONArray("routes").getJSONObject(0);
+        String g = r.getString("geometry");
+        route.clear(); turns.clear(); words.clear();
+        secPerMetre = r.optDouble("duration", 0) / Math.max(1, r.optDouble("distance", 1));
+        int i = 0, lat = 0, lon = 0;
+        while (i < g.length()) {
+            int[] v = new int[2];
+            for (int k = 0; k < 2; k++) {
+                int shift = 0, res = 0, b;
+                do { b = g.charAt(i++) - 63; res |= (b & 31) << shift; shift += 5; } while (b >= 32);
+                v[k] = (res & 1) != 0 ? ~(res >> 1) : res >> 1;
+            }
+            lat += v[0]; lon += v[1];
+            route.add(new double[]{lat / 1e5, lon / 1e5});
+        }
+        JSONArray steps = r.getJSONArray("legs").getJSONObject(0).getJSONArray("steps");
+        for (int k = 1; k < steps.length(); k++) {
+            JSONObject s = steps.getJSONObject(k), m = s.getJSONObject("maneuver");
+            JSONArray at = m.getJSONArray("location");
+            turns.add(new double[]{nearest(at.getDouble(1), at.getDouble(0))});
+            String w = m.optString("type").equals("arrive") ? "ARRIVE" : m.optString("modifier", "straight").toUpperCase();
+            words.add(w + "|" + s.optString("name"));
+        }
+    }
+
+    void loop() {
+        while (run) {
+            long start = SystemClock.elapsedRealtime();
+            DataOutputStream o = out;
+            if (o != null) try {
+                ByteArrayOutputStream b = new ByteArrayOutputStream();
+                draw().compress(Bitmap.CompressFormat.JPEG, 70, b);
+                o.writeInt(b.size());
+                b.writeTo(o);
+                o.flush();
+                linked = true;
+            } catch (Exception e) { out = null; linked = false; }
+            SystemClock.sleep(Math.max(50, 1000 - (SystemClock.elapsedRealtime() - start)));
+        }
+    }
+
+    float[] px(double[] q, double lat, double lon) {   // screen offset from rider, north up
+        return new float[]{(float) ((q[1] - lon) * 111320 * Math.cos(Math.toRadians(lat)) / MPP),
+                (float) (-(q[0] - lat) * 110540 / MPP)};
+    }
+
+    synchronized Bitmap draw() {
+        Bitmap bmp = Bitmap.createBitmap(320, 240, Bitmap.Config.RGB_565);
+        Canvas c = new Canvas(bmp);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        c.drawColor(Color.rgb(12, 28, 58));
+        Location l = here;
+        int i = 0;
+        if (l != null) {
+            double lat = l.getLatitude(), lon = l.getLongitude();
+            c.save();
+            c.translate(160, 170);
+            c.rotate(-heading);
+            if (map != null) {
+                float[] m = px(new double[]{mapLat, mapLon}, lat, lon);
+                c.drawBitmap(map, m[0] - map.getWidth() / 2f, m[1] - map.getHeight() / 2f, p);
+            }
+            p.setColor(Color.rgb(20, 150, 255)); p.setStrokeWidth(10); p.setStrokeCap(Paint.Cap.ROUND);
+            for (int k = 1; k < route.size(); k++) {
+                float[] a = px(route.get(k - 1), lat, lon), z = px(route.get(k), lat, lon);
+                c.drawLine(a[0], a[1], z[0], z[1], p);
+            }
+            c.restore();
+            Path me = new Path();
+            me.moveTo(160, 154); me.lineTo(177, 184); me.lineTo(160, 177); me.lineTo(143, 184); me.close();
+            p.setColor(Color.RED); c.drawPath(me, p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2); p.setColor(Color.WHITE); c.drawPath(me, p);
+            p.setStyle(Paint.Style.FILL);
+            if (!route.isEmpty()) i = nearest(lat, lon);
+        }
+
+        // navigation card
+        String dist = "", turn = status, trip = "";
+        for (int k = 0; l != null && k < turns.size(); k++) {
+            int t = (int) turns.get(k)[0];
+            if (t <= i) continue;
+            float m = dist(l.getLatitude(), l.getLongitude(), route.get(i)[0], route.get(i)[1]);
+            for (int n = i; n < t; n++) m += dist(route.get(n)[0], route.get(n)[1], route.get(n + 1)[0], route.get(n + 1)[1]);
+            dist = m < 1000 ? (int) m + " m" : String.format(Locale.US, "%.1f km", m / 1000);
+            turn = words.get(k).split("\\|", -1)[0];
+            break;
+        }
+        if (l != null && !route.isEmpty()) {
+            float left = 0;
+            for (int n = i; n < route.size() - 1; n++) left += dist(route.get(n)[0], route.get(n)[1], route.get(n + 1)[0], route.get(n + 1)[1]);
+            String eta = new java.text.SimpleDateFormat("HH:mm", Locale.US).format(new Date(System.currentTimeMillis() + (long) (left * secPerMetre * 1000)));
+            trip = String.format(Locale.US, "%.1f km   ETA %s", left / 1000, eta);
+            info = String.format(Locale.US, "%.1f km left, arrive %s, %d km/h", left / 1000, eta, Math.round(l.getSpeed() * 3.6f));
+        }
+        box(c, p, 4, 4, 172, 98);
+        turnArrow(c, p, turn);
+        p.setFakeBoldText(true); p.setTextSize(28); fit(c, p, dist, 62, 36, 106);
+        p.setFakeBoldText(false); p.setTextSize(17); fit(c, p, turn, 62, 60, 106);
+        p.setColor(Color.GRAY); c.drawRect(12, 69, 164, 70, p);
+        p.setColor(Color.WHITE); p.setTextSize(15); fit(c, p, trip, 12, 90, 154);
+
+        // signal, top right
+        int bars = 0;
+        if (Build.VERSION.SDK_INT >= 28) {
+            android.telephony.SignalStrength signal = getSystemService(android.telephony.TelephonyManager.class).getSignalStrength();
+            if (signal != null) bars = signal.getLevel();
+        }
+        for (int k = 0; k < 4; k++) {
+            p.setColor(k < bars ? Color.WHITE : Color.GRAY);
+            c.drawRect(284 + k * 8, 22 - k * 5, 290 + k * 8, 26, p);
+        }
+
+        // compass
+        p.setColor(Color.rgb(8, 16, 34)); c.drawCircle(294, 140, 20, p);
+        c.save();
+        c.rotate(-heading, 294, 140);
+        p.setColor(Color.WHITE); p.setTextSize(11); c.drawText("N", 290, 131, p);
+        Path north = new Path();
+        north.moveTo(294, 134); north.lineTo(301, 154); north.lineTo(294, 149); north.lineTo(287, 154); north.close();
+        c.drawPath(north, p);
+        c.restore();
+
+        // phone battery, bottom left
+        int battery = getSystemService(android.os.BatteryManager.class).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        box(c, p, 4, 204, 92, 236);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2);
+        c.drawRoundRect(new RectF(14, 210, 26, 230), 3, 3, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setTextSize(17); c.drawText(battery + "%", 36, 227, p);
+
+        drawMusic(c, p);
+        if (System.currentTimeMillis() < Alerts.until) {
+            p.setColor(Color.rgb(0, 130, 60)); c.drawRoundRect(new RectF(4, 104, 260, 136), 10, 10, p);
+            p.setColor(Color.WHITE); p.setTextSize(17); fit(c, p, Alerts.text, 12, 126, 240);
+        }
+        if (map == null || !mapError.isEmpty()) {
+            p.setColor(Color.YELLOW); p.setTextSize(13); c.drawText(mapError, 8, 196, p);
+        }
+        return bmp;
+    }
+
+    void box(Canvas c, Paint p, int l, int t, int r, int b) {
+        p.setColor(Color.rgb(8, 16, 34)); c.drawRoundRect(new RectF(l, t, r, b), 12, 12, p);
+        p.setColor(Color.WHITE);
+    }
+
+    // draws text, cut short if wider than the space
+    void fit(Canvas c, Paint p, String s, float x, float y, float width) {
+        c.drawText(s.substring(0, p.breakText(s, true, width, null)), x, y, p);
+    }
+
+    void turnArrow(Canvas c, Paint p, String turn) {
+        float angle = turn.contains("UTURN") ? 180 : turn.contains("SLIGHT") ? 45 : turn.contains("SHARP") ? 135 : 90;
+        if (turn.contains("LEFT") || turn.contains("UTURN")) angle = -Math.abs(angle);
+        else if (!turn.contains("RIGHT")) angle = 0;
+        p.setColor(Color.WHITE); p.setStrokeWidth(7); p.setStrokeCap(Paint.Cap.ROUND);
+        c.drawLine(34, 58, 34, 38, p);
+        c.save();
+        c.rotate(angle, 34, 38);
+        c.drawLine(34, 38, 34, 27, p);
+        Path head = new Path();
+        head.moveTo(34, 14); head.lineTo(45, 29); head.lineTo(23, 29); head.close();
+        c.drawPath(head, p);
+        c.restore();
+    }
+
+    // turns the light Mappls picture into a dark navy map
+    static Bitmap dark(Bitmap m) {
+        int w = m.getWidth(), h = m.getHeight();
+        int[] px = new int[w * h];
+        m.getPixels(px, 0, w, 0, 0, w, h);
+        for (int k = 0; k < px.length; k++) {
+            int r = Color.red(px[k]), g = Color.green(px[k]), b = Color.blue(px[k]);
+            if (r > 200 && g > 180 && b < 200) px[k] = 0xFF5A78B4;          // main roads
+            else if (r > 243 && g > 243 && b > 243) px[k] = 0xFF3E5A8C;     // small roads
+            else if (g > r + 10 && g > b + 5) px[k] = 0xFF17483F;           // green areas
+            else if (b > r + 30) px[k] = 0xFF0A3A70;                        // water
+            else if (r + g + b < 420) px[k] = 0xFFB4C3DC;                   // names
+            else px[k] = 0xFF0C1C3A;                                        // background
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
+    }
+
+    // needs the same notification access as the alerts
+    void drawMusic(Canvas c, Paint p) {
+        try {
+            for (android.media.session.MediaController m : getSystemService(android.media.session.MediaSessionManager.class)
+                    .getActiveSessions(new ComponentName(this, Alerts.class))) {
+                android.media.session.PlaybackState state = m.getPlaybackState();
+                android.media.MediaMetadata d = m.getMetadata();
+                if (d == null || state == null || state.getState() != android.media.session.PlaybackState.STATE_PLAYING) continue;
+                String title = d.getString(android.media.MediaMetadata.METADATA_KEY_TITLE);
+                if (title == null) continue;
+                String artist = d.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST);
+                Bitmap art = d.getBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART);
+                if (art == null) art = d.getBitmap(android.media.MediaMetadata.METADATA_KEY_ART);
+                box(c, p, 172, 188, 316, 236);
+                int x = 180;
+                if (art != null) { c.drawBitmap(art, null, new Rect(178, 193, 216, 231), p); x = 222; }
+                p.setTextSize(15); p.setFakeBoldText(true); fit(c, p, title, x, 209, 310 - x);
+                p.setFakeBoldText(false); p.setColor(Color.LTGRAY); p.setTextSize(13);
+                if (artist != null) fit(c, p, artist, x, 228, 310 - x);
+                return;
+            }
+        } catch (SecurityException e) { /* access not allowed yet */ }
+    }
+
+    public void onDestroy() {
+        run = false;
+        running = false;
+        info = "";
+        linked = false;
+        getSystemService(LocationManager.class).removeUpdates(this);
+        try { if (server != null) server.close(); } catch (Exception e) {}
+        try { if (out != null) out.close(); } catch (Exception e) {}
+        if (lock != null && lock.isHeld()) lock.release();
+    }
+}
