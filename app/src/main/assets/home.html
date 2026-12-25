@@ -136,19 +136,9 @@
 </style>
 <style>body{margin:0}button,input{font:inherit}button{cursor:pointer}a{color:#FF7A33}a:hover{color:#fff}input::placeholder{color:#B4B8BF}</style>
 </helmet>
-<div style="width:390px;height:844px;box-sizing:border-box;padding:20px 16px;display:flex;flex-direction:column;gap:12px;background:#17191C;color:#fff;font-family:Sora,sans-serif" data-canvas-width="390" data-canvas-height="844" data-document-role="page" data-label="Main">
+<div style="width:390px;min-height:844px;box-sizing:border-box;padding:20px 16px;display:flex;flex-direction:column;gap:12px;background:#17191C;color:#fff;font-family:Sora,sans-serif" data-canvas-width="390" data-canvas-height="844" data-document-role="page" data-label="Main">
 <div style="display:flex;justify-content:space-between;align-items:center"><h1 style="margin:0;font:800 22px Unbounded,sans-serif">Let's roll</h1><span style="font-size:13px"><span id="date"></span></span></div>
-<div style="position:relative;width:358px;height:360px;flex:none">
-<svg width="358" height="360" sc-camel-view-box="0 0 360 360" fill="none" aria-hidden="true">
-<circle cx="180" cy="180" r="160" stroke="#2A2D32" stroke-width="30"></circle>
-<circle cx="180" cy="180" r="160" stroke="#FF7A33" stroke-width="8" stroke-linecap="round" stroke-dasharray="300 1006" transform="rotate(-90 180 180)"></circle>
-<circle cx="180" cy="180" r="160" stroke="#2A2D32" stroke-width="8" stroke-linecap="round" stroke-dasharray="220 1006" transform="rotate(30 180 180)"></circle>
-<circle cx="180" cy="180" r="160" stroke="#2A2D32" stroke-width="8" stroke-linecap="round" stroke-dasharray="160 1006" transform="rotate(150 180 180)"></circle>
-<path d="M180 180L318 215M180 180L304 250M180 180L282 279M180 180L252 302M180 180L218 317M180 180L182 322M180 180L145 318M180 180L110 304M180 180L81 282M180 180L58 252M180 180L43 218M180 180L38 182M180 180L42 145M180 180L56 110M180 180L78 81M180 180L108 58M180 180L142 43M180 180L178 38M180 180L215 42M180 180L250 56M180 180L279 78M180 180L302 108M180 180L317 142M180 180L322 178" stroke="#4A4E55" stroke-width="1.5"></path>
-<circle cx="180" cy="180" r="94" fill="#17191C" stroke="#fff" stroke-width="3"></circle>
-</svg>
-<div style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center"><b style="font:800 40px Unbounded,sans-serif"><span id="time"></span></b><span style="font-size:13px;color:#FF7A33">Ready to ride</span></div>
-</div>
+<div style="width:358px;height:300px;flex:none"><iframe src="model.html" title="3D navigator" style="width:100%;height:100%;border:0;background:transparent"></iframe><span id="time" style="display:none"></span></div>
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
 <div style="background:#23262B;color:#fff;border-radius:28px 8px 28px 8px;padding:12px 16px"><b style="font:800 28px Unbounded,sans-serif" id="temp">--</b><div style="font-size:13px" id="sky">Weather loading</div></div>
 <div style="background:#23262B;color:#fff;border-radius:8px 28px 8px 28px;padding:12px 16px"><b style="font:800 28px Unbounded,sans-serif" id="aqi">--</b><div style="font-size:13px" id="air">AQI</div></div>
@@ -181,7 +171,8 @@ b[2].onclick=()=>App.ride($('dest').value,$('key').value);
 const box=document.createElement('div');
 box.style.cssText='margin:10px 0;text-align:center;font-size:16px';
 box.innerHTML='<div id="trip"></div><div id="pos"></div><button id="loc" style="padding:10px 16px;border-radius:12px;margin-top:6px">Refresh my location</button>';
-b[2].parentNode.insertBefore(box,b[2]);
+$('key').parentNode.after(b[2]);b[2].style.flex='none';b[2].style.margin='0';b[2].style.minHeight='56px';
+b[2].after(box);
 
 box.insertAdjacentHTML('beforeend','<div style="margin-top:14px"><button id="dev" style="padding:10px 16px">Connect to device</button><div id="link"></div></div><div style="margin-top:14px"><button id="add" style="padding:10px 16px">+ Add location</button><div id="list"></div></div>');
 document.body.insertAdjacentHTML('beforeend','<div id="pop" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.75);z-index:99"><div style="margin:120px 24px;padding:18px;border-radius:14px;background:#fff;color:#000;font-family:sans-serif"><b>Add location</b><input id="pn" placeholder="Name" style="width:100%;box-sizing:border-box;padding:10px;margin-top:10px"><input id="pc" placeholder="Coordinates: lat,long" style="width:100%;box-sizing:border-box;padding:10px;margin-top:10px"><div id="err" style="color:#c00;min-height:20px"></div><button id="ok" style="padding:10px 20px">Save</button> <button id="no" style="padding:10px 20px">Cancel</button></div></div>');
