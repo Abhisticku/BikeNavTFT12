@@ -189,7 +189,12 @@ public class NavService extends Service implements LocationListener {
         Bitmap bmp = Bitmap.createBitmap(320, 240, Bitmap.Config.RGB_565);
         Canvas c = new Canvas(bmp);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        c.drawColor(Color.rgb(221, 221, 221));
+        SharedPreferences prefs = getSharedPreferences("nav", 0);
+        boolean night = "dark".equals(prefs.getString("theme", "light"));
+        boxColor = night ? Color.rgb(8, 16, 34) : Color.rgb(0, 70, 160);
+        try { layout = new JSONObject(prefs.getString("layout", "{}")); } catch (JSONException e) { layout = new JSONObject(); }
+        if (night && map != null && darkOf != map) { darkOf = map; darkMap = dark(map); }
+        c.drawColor(night ? Color.rgb(12, 28, 58) : Color.rgb(221, 221, 221));
         Location l = here;
         int i = 0;
         if (l != null) {
@@ -199,9 +204,9 @@ public class NavService extends Service implements LocationListener {
             c.rotate(-heading);
             if (map != null) {
                 float[] m = px(new double[]{mapLat, mapLon}, lat, lon);
-                c.drawBitmap(map, m[0] - map.getWidth() / 2f, m[1] - map.getHeight() / 2f, p);
+                c.drawBitmap(night ? darkMap : map, m[0] - map.getWidth() / 2f, m[1] - map.getHeight() / 2f, p);
             }
-            p.setColor(Color.BLUE); p.setStrokeWidth(10); p.setStrokeCap(Paint.Cap.ROUND);
+            p.setColor(night ? Color.rgb(20, 150, 255) : Color.BLUE); p.setStrokeWidth(10); p.setStrokeCap(Paint.Cap.ROUND);
             for (int k = 1; k < route.size(); k++) {
                 float[] a = px(route.get(k - 1), lat, lon), z = px(route.get(k), lat, lon);
                 c.drawLine(a[0], a[1], z[0], z[1], p);
@@ -233,9 +238,9 @@ public class NavService extends Service implements LocationListener {
             trip = String.format(Locale.US, "%.1f km   ETA %s", left / 1000, eta);
             info = String.format(Locale.US, "%.1f km left, arrive %s, %d km/h", left / 1000, eta, Math.round(l.getSpeed() * 3.6f));
         }
-        c.save();
+        if (begin(c, "card", 4, 4)) {
         c.scale(0.8f, 0.8f, 4, 4);
-        p.setColor(Color.argb(175, 0, 70, 160)); c.drawRoundRect(new RectF(4, 4, 172, 98), 12, 12, p);
+        p.setColor(Color.argb(175, Color.red(boxColor), Color.green(boxColor), Color.blue(boxColor))); c.drawRoundRect(new RectF(4, 4, 172, 98), 12, 12, p);
         p.setColor(Color.WHITE);
         turnArrow(c, p, turn);
         p.setFakeBoldText(true); p.setTextSize(28); fit(c, p, dist, 62, 36, 106);
@@ -243,8 +248,10 @@ public class NavService extends Service implements LocationListener {
         p.setColor(Color.GRAY); c.drawRect(12, 69, 164, 70, p);
         p.setColor(Color.WHITE); p.setTextSize(15); fit(c, p, trip, 12, 90, 154);
         c.restore();
+        }
 
         // signal, top right
+        if (begin(c, "signal", 278, 4)) {
         box(c, p, 278, 4, 316, 30);
         int bars = 0;
         if (Build.VERSION.SDK_INT >= 28) {
@@ -255,20 +262,26 @@ public class NavService extends Service implements LocationListener {
             p.setColor(k < bars ? Color.WHITE : Color.GRAY);
             c.drawRect(284 + k * 8, 22 - k * 5, 290 + k * 8, 26, p);
         }
+        c.restore();
+        }
 
         // phone battery, bottom left
         int battery = getSystemService(android.os.BatteryManager.class).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
-        p.setColor(Color.rgb(0, 40, 100)); p.setFakeBoldText(true);
+        if (begin(c, "battery", 4, 204)) {
+        p.setColor(night ? Color.WHITE : Color.rgb(0, 40, 100)); p.setFakeBoldText(true);
         p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2);
         c.drawRoundRect(new RectF(14, 210, 26, 230), 3, 3, p);
         p.setStyle(Paint.Style.FILL);
         p.setTextSize(17); c.drawText(battery + "%", 36, 227, p);
         p.setFakeBoldText(false);
+        c.restore();
+        }
 
-        drawMusic(c, p);
-        if (System.currentTimeMillis() < Alerts.until) {
+        if (begin(c, "music", 172, 188)) { drawMusic(c, p); c.restore(); }
+        if (System.currentTimeMillis() < Alerts.until && begin(c, "alert", 4, 104)) {
             p.setColor(Color.rgb(0, 130, 60)); c.drawRoundRect(new RectF(4, 104, 260, 136), 10, 10, p);
             p.setColor(Color.WHITE); p.setTextSize(17); fit(c, p, Alerts.text, 12, 126, 240);
+            c.restore();
         }
         if (map == null || !mapError.isEmpty()) {
             p.setColor(Color.RED); p.setTextSize(13); c.drawText(mapError, 8, 196, p);
@@ -284,8 +297,38 @@ public class NavService extends Service implements LocationListener {
         return out;
     }
 
+    JSONObject layout = new JSONObject();
+    int boxColor;
+    Bitmap darkOf, darkMap;
+
+    // moves a screen item to where the settings page put it; false if it is switched off
+    boolean begin(Canvas c, String name, int x, int y) {
+        JSONObject o = layout.optJSONObject(name);
+        if (o != null && !o.optBoolean("on", true)) return false;
+        c.save();
+        if (o != null) c.translate(o.optInt("x", x) - x, o.optInt("y", y) - y);
+        return true;
+    }
+
+    // turns the light Mappls picture into a dark navy map
+    static Bitmap dark(Bitmap m) {
+        int w = m.getWidth(), h = m.getHeight();
+        int[] px = new int[w * h];
+        m.getPixels(px, 0, w, 0, 0, w, h);
+        for (int k = 0; k < px.length; k++) {
+            int r = Color.red(px[k]), g = Color.green(px[k]), b = Color.blue(px[k]);
+            if (r > 200 && g > 180 && b < 200) px[k] = 0xFF5A78B4;
+            else if (r > 243 && g > 243 && b > 243) px[k] = 0xFF3E5A8C;
+            else if (g > r + 10 && g > b + 5) px[k] = 0xFF17483F;
+            else if (b > r + 30) px[k] = 0xFF0A3A70;
+            else if (r + g + b < 420) px[k] = 0xFFB4C3DC;
+            else px[k] = 0xFF0C1C3A;
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
+    }
+
     void box(Canvas c, Paint p, int l, int t, int r, int b) {
-        p.setColor(Color.rgb(0, 70, 160)); c.drawRoundRect(new RectF(l, t, r, b), 12, 12, p);
+        p.setColor(boxColor); c.drawRoundRect(new RectF(l, t, r, b), 12, 12, p);
         p.setColor(Color.WHITE);
     }
 

@@ -73,7 +73,18 @@ public class MainActivity extends Activity {
             ride(dest, key);
         });
     }
-    @JavascriptInterface public boolean linked() { return NavService.linked; }
+    @JavascriptInterface public boolean linked() {
+        if (NavService.linked) return true;
+        // the BikeNav Wi-Fi hands the phone an address starting 192.168.4.
+        android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
+        for (android.net.Network n : cm.getAllNetworks()) {
+            android.net.LinkProperties lp = cm.getLinkProperties(n);
+            if (lp == null) continue;
+            for (android.net.LinkAddress a : lp.getLinkAddresses())
+                if (a.getAddress().getHostAddress().startsWith("192.168.4.")) return true;
+        }
+        return false;
+    }
     @JavascriptInterface public void connect() {
         toast("Join Wi-Fi BikeNav, come back, then tap Start ride");
         runOnUiThread(() -> startActivity(new Intent(android.provider.Settings.ACTION_WIFI_SETTINGS)));
@@ -89,6 +100,10 @@ public class MainActivity extends Activity {
         return "Alert access: ON. Last: " + (Alerts.text.isEmpty() ? "nothing yet" : Alerts.text);
     }
     @JavascriptInterface public void refreshWeather() { weather(); }
+    @JavascriptInterface public String getLayout() { return p.getString("layout", "{}"); }
+    @JavascriptInterface public void setLayout(String json) { p.edit().putString("layout", json).apply(); }
+    @JavascriptInterface public String getTheme2() { return p.getString("theme", "light"); }
+    @JavascriptInterface public void setTheme2(String t) { p.edit().putString("theme", t).apply(); }
     @JavascriptInterface public String info() { return NavService.info; }
     @JavascriptInterface public void locate() {
         runOnUiThread(() -> {

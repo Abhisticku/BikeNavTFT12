@@ -205,4 +205,50 @@ $('br').oninput=()=>App.setBright(+$('br').value);
 $('loc').onclick=()=>App.locate();
 function located(t){$('pos').textContent=t;}
 setInterval(()=>{$('trip').textContent=App.info();},2000);
+</script><style>@font-face{font-family:UI;font-weight:400;src:url(inter-latin-400-normal.woff2)}@font-face{font-family:UI;font-weight:600;src:url(inter-latin-600-normal.woff2)}@font-face{font-family:UI;font-weight:800;src:url(inter-latin-800-normal.woff2)}
+html,body{background:#0b0f1a!important;margin:0}
+body{background:radial-gradient(circle at 10% 8%,#1d4ed8aa,transparent 38%),radial-gradient(circle at 95% 35%,#7c3aed88,transparent 40%),radial-gradient(circle at 20% 80%,#0d948877,transparent 40%),#0b0f1a!important;min-height:100vh}
+body *{font-family:UI,sans-serif!important;letter-spacing:-.01em}
+[data-label="Main"]{background:transparent!important}
+[style*="#23262B"]:not(input),#list>div{background:rgba(255,255,255,.09)!important;border:1px solid rgba(255,255,255,.18)!important;border-radius:22px!important;backdrop-filter:blur(24px)}
+input:not([type=range]){background:rgba(255,255,255,.09)!important;border:1px solid rgba(255,255,255,.18)!important;border-radius:16px!important;color:#fff!important}
+button,html body button#loc,html body button#dev,html body button#add,html body button#al,html body #list button{background:rgba(255,255,255,.12)!important;color:#fff!important;border:1px solid rgba(255,255,255,.22)!important;border-radius:16px!important;box-shadow:inset 0 1px 0 rgba(255,255,255,.18);font-weight:600!important;backdrop-filter:blur(24px)}
+button:active{transform:scale(.97)}
+button:has(#ride){background:linear-gradient(180deg,#3b9bff,#0a6cff)!important;border:0!important;font-size:18px!important;box-shadow:0 8px 28px #0a84ff66}
+#br{accent-color:#0a84ff!important}
+#pop>div{background:rgba(30,34,48,.9)!important;color:#fff!important;border:1px solid rgba(255,255,255,.2);border-radius:26px!important}
+</style>
+<script>
+function tidy(){const on=App.linked();$('dev').style.display=on?'none':'';
+const ok=App.alertStatus().startsWith('Alert access: ON');$('al').style.display=ok?'none':'';$('als').style.display=ok?'none':'';}
+tidy();setInterval(tidy,1500);
+</script><script>
+$('ride').closest('button').after($('br').parentNode);
+const ITEMS=[['card','Turn by turn',4,4,134,75],['music','Music',172,188,144,48],['battery','Battery',4,204,80,32],['signal','Signal',278,4,38,26],['alert','Calls & messages',4,104,256,32]];
+let L=JSON.parse(App.getLayout());
+const item=([k,,x,y])=>L[k]||(L[k]={x:x,y:y,on:true});
+const keep=()=>App.setLayout(JSON.stringify(L));
+const open_=document.createElement('button');open_.textContent='Screen settings';open_.style.cssText='width:100%;padding:14px;margin-top:10px';
+$('br').parentNode.after(open_);
+const S=document.createElement('div');S.style.cssText='display:none;position:fixed;inset:0;z-index:98;overflow:auto;background:#0b0f1a;color:#fff;padding:16px 16px 40px';
+S.innerHTML='<b style="font-size:20px">Device screen</b><div style="margin:10px 0;font-size:13px">Drag an item to move it.</div><div id="pv" style="position:relative;width:320px;height:240px;margin:auto;border-radius:10px;overflow:hidden"></div><div style="display:flex;gap:8px;margin-top:14px"><button id="tl" style="flex:1;padding:12px">Light</button><button id="td" style="flex:1;padding:12px">Dark</button></div><div id="sw"></div><button id="rs" style="width:100%;padding:12px;margin-top:12px">Reset layout</button><button id="dn" style="width:100%;padding:14px;margin-top:10px">Done</button>';
+document.body.append(S);
+function paint(){const dark=App.getTheme2()==='dark';$('pv').style.background=dark?'#0c1c3a':'#ddd';
+$('tl').textContent=(dark?'':'✓ ')+'Light';$('td').textContent=(dark?'✓ ':'')+'Dark';
+$('pv').textContent='';$('sw').textContent='';
+const me=document.createElement('div');me.textContent='▲';me.style.cssText='position:absolute;left:150px;top:155px;color:red;font-size:24px';$('pv').append(me);
+ITEMS.forEach(it=>{const [k,name,,,w,h]=it,o=item(it);
+const row=document.createElement('label');row.style.cssText='display:flex;justify-content:space-between;padding:10px 4px;font-size:15px';row.textContent='Show '+name;
+const cb=document.createElement('input');cb.type='checkbox';cb.checked=o.on;cb.style.cssText='width:22px;height:22px';cb.onchange=()=>{o.on=cb.checked;keep();paint();};row.append(cb);$('sw').append(row);
+if(!o.on)return;
+const c=document.createElement('div');c.textContent=name;
+c.style.cssText='position:absolute;box-sizing:border-box;touch-action:none;display:flex;align-items:center;justify-content:center;font-size:11px;border-radius:8px;border:1px dashed #fff;background:rgba(0,70,160,.8);color:#fff;width:'+w+'px;height:'+h+'px;left:'+o.x+'px;top:'+o.y+'px';
+let s=null;c.onpointerdown=e=>{s=[e.clientX-o.x,e.clientY-o.y];c.setPointerCapture(e.pointerId);};
+c.onpointermove=e=>{if(!s)return;o.x=Math.round(Math.max(0,Math.min(320-w,e.clientX-s[0])));o.y=Math.round(Math.max(0,Math.min(240-h,e.clientY-s[1])));c.style.left=o.x+'px';c.style.top=o.y+'px';};
+c.onpointerup=c.onpointercancel=()=>{s=null;keep();};$('pv').append(c);});}
+open_.onclick=()=>{S.style.display='block';paint();};
+$('dn').onclick=()=>S.style.display='none';
+$('tl').onclick=()=>{App.setTheme2('light');paint();};
+$('td').onclick=()=>{App.setTheme2('dark');paint();};
+$('rs').onclick=()=>{L={};keep();paint();};
 </script></body></html>
