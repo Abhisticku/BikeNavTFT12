@@ -179,7 +179,7 @@ document.body.insertAdjacentHTML('beforeend','<div id="pop" style="display:none;
 let places=JSON.parse(App.getPlaces());
 function draw(){const l=$('list');l.textContent='';places.forEach((pl,i)=>{
 const row=document.createElement('div');row.style.cssText='display:flex;gap:8px;margin-top:8px;align-items:center;text-align:left';
-const t=document.createElement('div');t.style.flex='1';t.textContent=pl.n+' ('+pl.c+')';row.append(t);
+const t=document.createElement('div');t.style.cssText='flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis';t.textContent=pl.n+' ('+pl.c.split(',').map(v=>(+v).toFixed(4)).join(', ')+')';row.append(t);
 const act=(label,fn)=>{const x=document.createElement('button');x.textContent=label;x.style.padding='8px 12px';x.onclick=fn;row.append(x);};
 act('Start',()=>{$('dest').value=pl.c;App.go(pl.c,$('key').value);});
 act('Delete',()=>{if(row.dataset.ok){places.splice(i,1);App.setPlaces(JSON.stringify(places));draw();}else{row.dataset.ok=1;row.lastChild.textContent='Sure?';}});
@@ -231,24 +231,28 @@ const keep=()=>App.setLayout(JSON.stringify(L));
 const open_=document.createElement('button');open_.textContent='Screen settings';open_.style.cssText='width:100%;padding:14px;margin-top:10px';
 $('br').parentNode.after(open_);
 const S=document.createElement('div');S.style.cssText='display:none;position:fixed;inset:0;z-index:98;overflow:auto;background:#0b0f1a;color:#fff;padding:16px 16px 40px';
-S.innerHTML='<b style="font-size:20px">Device screen</b><div style="margin:10px 0;font-size:13px">Drag an item to move it.</div><div id="pv" style="position:relative;width:320px;height:240px;margin:auto;border-radius:10px;overflow:hidden"></div><div style="display:flex;gap:8px;margin-top:14px"><button id="tl" style="flex:1;padding:12px">Light</button><button id="td" style="flex:1;padding:12px">Dark</button></div><div id="sw"></div><button id="rs" style="width:100%;padding:12px;margin-top:12px">Reset layout</button><button id="dn" style="width:100%;padding:14px;margin-top:10px">Done</button>';
+S.innerHTML='<b style="font-size:20px">Device screen</b><div style="margin:10px 0;font-size:13px">Drag an item to move it.</div><div id="pv" style="position:relative;width:320px;height:240px;margin:auto;border-radius:10px;overflow:hidden"></div><div style="margin-top:14px">Design</div><div id="th" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px"></div><div id="sw"></div><button id="rs" style="width:100%;padding:12px;margin-top:12px">Reset layout</button><button id="dn" style="width:100%;padding:14px;margin-top:10px">Done</button>';
 document.body.append(S);
-function paint(){const dark=App.getTheme2()==='dark';$('pv').style.background=dark?'#0c1c3a':'#ddd';
-$('tl').textContent=(dark?'':'✓ ')+'Light';$('td').textContent=(dark?'✓ ':'')+'Dark';
-$('pv').textContent='';$('sw').textContent='';
+const THEMES={light:['Light','#ddd','#06c'],dark:['Navy','#0c1c3a','#081022'],black:['Black','#000','#1c1c1e'],neon:['Neon','#0a0014','#2a0a4a'],amber:['Amber','#120b00','#3a2600'],forest:['Forest','#0b1f17','#143a2a'],contrast:['Contrast','#fff','#000']};
+function chips(){const T=THEMES[App.getTheme2()]||THEMES.light;$('pv').style.background=T[1];$('pv').textContent='';
 const me=document.createElement('div');me.textContent='▲';me.style.cssText='position:absolute;left:150px;top:155px;color:red;font-size:24px';$('pv').append(me);
-ITEMS.forEach(it=>{const [k,name,,,w,h]=it,o=item(it);
-const row=document.createElement('label');row.style.cssText='display:flex;justify-content:space-between;padding:10px 4px;font-size:15px';row.textContent='Show '+name;
-const cb=document.createElement('input');cb.type='checkbox';cb.checked=o.on;cb.style.cssText='width:22px;height:22px';cb.onchange=()=>{o.on=cb.checked;keep();paint();};row.append(cb);$('sw').append(row);
-if(!o.on)return;
+ITEMS.forEach(it=>{const [k,name,,,w0,h0]=it,o=item(it);if(!o.on)return;const z=(o.s||100)/100,w=w0*z,h=h0*z;
 const c=document.createElement('div');c.textContent=name;
-c.style.cssText='position:absolute;box-sizing:border-box;touch-action:none;display:flex;align-items:center;justify-content:center;font-size:11px;border-radius:8px;border:1px dashed #fff;background:rgba(0,70,160,.8);color:#fff;width:'+w+'px;height:'+h+'px;left:'+o.x+'px;top:'+o.y+'px';
+c.style.cssText='position:absolute;box-sizing:border-box;touch-action:none;display:flex;align-items:center;justify-content:center;border-radius:8px;border:1px dashed #888;color:#fff;background:'+T[2]+';opacity:'+(o.a||100)/100+';font-size:'+11*z+'px;width:'+w+'px;height:'+h+'px;left:'+o.x+'px;top:'+o.y+'px';
 let s=null;c.onpointerdown=e=>{s=[e.clientX-o.x,e.clientY-o.y];c.setPointerCapture(e.pointerId);};
 c.onpointermove=e=>{if(!s)return;o.x=Math.round(Math.max(0,Math.min(320-w,e.clientX-s[0])));o.y=Math.round(Math.max(0,Math.min(240-h,e.clientY-s[1])));c.style.left=o.x+'px';c.style.top=o.y+'px';};
 c.onpointerup=c.onpointercancel=()=>{s=null;keep();};$('pv').append(c);});}
+function paint(){const now=App.getTheme2();$('th').textContent='';
+Object.entries(THEMES).forEach(([k,t])=>{const x=document.createElement('button');x.textContent=(k===now?'✓ ':'')+t[0];x.style.padding='10px 4px';x.onclick=()=>{App.setTheme2(k);paint();};$('th').append(x);});
+$('sw').textContent='';
+ITEMS.forEach(it=>{const o=item(it);const card=document.createElement('div');card.style.cssText='margin-top:12px;padding:10px 12px;border-radius:16px;background:rgba(255,255,255,.08)';
+const row=document.createElement('label');row.style.cssText='display:flex;justify-content:space-between;font-size:15px';row.textContent=it[1];
+const cb=document.createElement('input');cb.type='checkbox';cb.checked=o.on;cb.style.cssText='width:22px;height:22px';cb.onchange=()=>{o.on=cb.checked;keep();paint();};row.append(cb);card.append(row);
+if(o.on)[['Size','s',60,150],['Opacity','a',20,100]].forEach(([label,key,min,max])=>{const l=document.createElement('div');l.style.cssText='display:flex;gap:10px;align-items:center;font-size:13px;margin-top:8px';
+const n=document.createElement('span');n.style.width='56px';n.textContent=label;const r=document.createElement('input');r.type='range';r.min=min;r.max=max;r.value=o[key]||100;r.style.cssText='flex:1;min-width:0';
+r.oninput=()=>{o[key]=+r.value;o.x=Math.max(0,Math.min(o.x,Math.round(320-it[4]*(o.s||100)/100)));o.y=Math.max(0,Math.min(o.y,Math.round(240-it[5]*(o.s||100)/100)));keep();chips();};l.append(n,r);card.append(l);});
+$('sw').append(card);});chips();}
 open_.onclick=()=>{S.style.display='block';paint();};
 $('dn').onclick=()=>S.style.display='none';
-$('tl').onclick=()=>{App.setTheme2('light');paint();};
-$('td').onclick=()=>{App.setTheme2('dark');paint();};
 $('rs').onclick=()=>{L={};keep();paint();};
-</script></body></html>
+</script><style>html,body{overflow-x:hidden!important;max-width:390px}#list>div{box-sizing:border-box;width:100%}#list button{flex:none}</style></body></html>

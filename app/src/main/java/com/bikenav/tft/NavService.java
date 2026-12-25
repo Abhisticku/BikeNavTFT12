@@ -190,11 +190,13 @@ public class NavService extends Service implements LocationListener {
         Canvas c = new Canvas(bmp);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         SharedPreferences prefs = getSharedPreferences("nav", 0);
-        boolean night = "dark".equals(prefs.getString("theme", "light"));
-        boxColor = night ? Color.rgb(8, 16, 34) : Color.rgb(0, 70, 160);
+        String theme = prefs.getString("theme", "light");
+        int[] look = look(theme);   // null = the normal Mappls look
+        boolean night = look != null;
+        boxColor = night ? look[6] : Color.rgb(0, 70, 160);
         try { layout = new JSONObject(prefs.getString("layout", "{}")); } catch (JSONException e) { layout = new JSONObject(); }
-        if (night && map != null && darkOf != map) { darkOf = map; darkMap = dark(map); }
-        c.drawColor(night ? Color.rgb(12, 28, 58) : Color.rgb(221, 221, 221));
+        if (night && map != null && (darkOf != map || !theme.equals(darkName))) { darkOf = map; darkName = theme; darkMap = recolor(map, look); }
+        c.drawColor(night ? look[0] : Color.rgb(221, 221, 221));
         Location l = here;
         int i = 0;
         if (l != null) {
@@ -206,7 +208,7 @@ public class NavService extends Service implements LocationListener {
                 float[] m = px(new double[]{mapLat, mapLon}, lat, lon);
                 c.drawBitmap(night ? darkMap : map, m[0] - map.getWidth() / 2f, m[1] - map.getHeight() / 2f, p);
             }
-            p.setColor(night ? Color.rgb(20, 150, 255) : Color.BLUE); p.setStrokeWidth(10); p.setStrokeCap(Paint.Cap.ROUND);
+            p.setColor(night ? look[7] : Color.BLUE); p.setStrokeWidth(10); p.setStrokeCap(Paint.Cap.ROUND);
             for (int k = 1; k < route.size(); k++) {
                 float[] a = px(route.get(k - 1), lat, lon), z = px(route.get(k), lat, lon);
                 c.drawLine(a[0], a[1], z[0], z[1], p);
@@ -268,7 +270,7 @@ public class NavService extends Service implements LocationListener {
         // phone battery, bottom left
         int battery = getSystemService(android.os.BatteryManager.class).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
         if (begin(c, "battery", 4, 204)) {
-        p.setColor(night ? Color.WHITE : Color.rgb(0, 40, 100)); p.setFakeBoldText(true);
+        p.setColor(night && !theme.equals("contrast") ? Color.WHITE : Color.rgb(0, 40, 100)); p.setFakeBoldText(true);
         p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2);
         c.drawRoundRect(new RectF(14, 210, 26, 230), 3, 3, p);
         p.setStyle(Paint.Style.FILL);
@@ -300,29 +302,45 @@ public class NavService extends Service implements LocationListener {
     JSONObject layout = new JSONObject();
     int boxColor;
     Bitmap darkOf, darkMap;
+    String darkName = "";
 
-    // moves a screen item to where the settings page put it; false if it is switched off
+    // applies the size, place and opacity chosen in settings; false if the item is off
     boolean begin(Canvas c, String name, int x, int y) {
         JSONObject o = layout.optJSONObject(name);
-        if (o != null && !o.optBoolean("on", true)) return false;
-        c.save();
-        if (o != null) c.translate(o.optInt("x", x) - x, o.optInt("y", y) - y);
+        if (o == null) { c.save(); return true; }
+        if (!o.optBoolean("on", true)) return false;
+        c.saveLayerAlpha(0, 0, 320, 240, o.optInt("a", 100) * 255 / 100);
+        float size = o.optInt("s", 100) / 100f;
+        c.translate(o.optInt("x", x) - x, o.optInt("y", y) - y);
+        c.scale(size, size, x, y);
         return true;
     }
 
-    // turns the light Mappls picture into a dark navy map
-    static Bitmap dark(Bitmap m) {
+    // background, small road, main road, green, water, names, boxes, route
+    static int[] look(String name) {
+        switch (name) {
+            case "dark":     return new int[]{0xFF0C1C3A, 0xFF3E5A8C, 0xFF5A78B4, 0xFF17483F, 0xFF0A3A70, 0xFFB4C3DC, 0xFF081022, 0xFF1496FF};
+            case "black":    return new int[]{0xFF000000, 0xFF555555, 0xFF8A8A8A, 0xFF10240F, 0xFF0B1830, 0xFFCCCCCC, 0xFF1C1C1E, 0xFFFFFFFF};
+            case "neon":     return new int[]{0xFF0A0014, 0xFF5B2A86, 0xFFFF2BD6, 0xFF06332E, 0xFF081E4A, 0xFFB8F8FF, 0xFF2A0A4A, 0xFF00F6FF};
+            case "amber":    return new int[]{0xFF120B00, 0xFF6B4A10, 0xFFB57B12, 0xFF26220A, 0xFF1C1405, 0xFFFFD27A, 0xFF3A2600, 0xFFFFB000};
+            case "forest":   return new int[]{0xFF0B1F17, 0xFF3C6650, 0xFF6B9C79, 0xFF123523, 0xFF0C3550, 0xFFD6EBDD, 0xFF143A2A, 0xFFFFD60A};
+            case "contrast": return new int[]{0xFFFFFFFF, 0xFF555555, 0xFF000000, 0xFFB9E6B0, 0xFF9CC8FF, 0xFF000000, 0xFF000000, 0xFFE0001B};
+            default:         return null;
+        }
+    }
+
+    static Bitmap recolor(Bitmap m, int[] look) {
         int w = m.getWidth(), h = m.getHeight();
         int[] px = new int[w * h];
         m.getPixels(px, 0, w, 0, 0, w, h);
         for (int k = 0; k < px.length; k++) {
             int r = Color.red(px[k]), g = Color.green(px[k]), b = Color.blue(px[k]);
-            if (r > 200 && g > 180 && b < 200) px[k] = 0xFF5A78B4;
-            else if (r > 243 && g > 243 && b > 243) px[k] = 0xFF3E5A8C;
-            else if (g > r + 10 && g > b + 5) px[k] = 0xFF17483F;
-            else if (b > r + 30) px[k] = 0xFF0A3A70;
-            else if (r + g + b < 420) px[k] = 0xFFB4C3DC;
-            else px[k] = 0xFF0C1C3A;
+            if (r > 200 && g > 180 && b < 200) px[k] = look[2];
+            else if (r > 243 && g > 243 && b > 243) px[k] = look[1];
+            else if (g > r + 10 && g > b + 5) px[k] = look[3];
+            else if (b > r + 30) px[k] = look[4];
+            else if (r + g + b < 420) px[k] = look[5];
+            else px[k] = look[0];
         }
         return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888);
     }
