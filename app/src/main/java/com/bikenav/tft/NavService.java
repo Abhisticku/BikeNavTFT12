@@ -14,6 +14,8 @@ public class NavService extends Service implements LocationListener {
     static volatile boolean running, refresh, linked;
     static volatile String info = "";
     double secPerMetre;
+    float tripMetres;
+    Location tripFrom;
     volatile boolean run = true;
     volatile Location here;
     volatile DataOutputStream out;
@@ -69,6 +71,10 @@ public class NavService extends Service implements LocationListener {
         // skip rough fixes while a recent accurate one exists
         if (here != null && l.getAccuracy() > 50 && here.getAccuracy() <= 50 && l.getTime() - here.getTime() < 10000) return;
         if (l.hasBearing() && l.getSpeed() > 1.5f) heading = l.getBearing();
+        if (LocationManager.GPS_PROVIDER.equals(l.getProvider()) && l.getAccuracy() < 30) {
+            if (tripFrom == null) tripFrom = l;
+            else if (tripFrom.distanceTo(l) > 10) { tripMetres += tripFrom.distanceTo(l); tripFrom = l; }
+        }
         here = l;
     }
     public void onProviderEnabled(String s) {}
@@ -185,7 +191,164 @@ public class NavService extends Service implements LocationListener {
                 (float) (-(q[0] - lat) * 110540 / MPP)};
     }
 
+    // "dash" = speedometer face, "cruise" = map-first face
+    Bitmap face(String face) {
+        boolean dash = face.equals("dash");
+        SharedPreferences prefs = getSharedPreferences("nav", 0);
+        String theme = prefs.getString("theme", "light");
+        int[] look = look(theme);
+        if (look != null && map != null && (darkOf != map || !theme.equals(darkName))) { darkOf = map; darkName = theme; darkMap = recolor(map, look); }
+        Bitmap bmp = Bitmap.createBitmap(320, 240, Bitmap.Config.RGB_565);
+        Canvas c = new Canvas(bmp);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        c.drawColor(look == null ? Color.rgb(221, 221, 221) : look[0]);
+        Location l = here;
+        float meX = dash ? 225 : 160, meY = dash ? 150 : 155;
+        float[] shown = {meX, meY};   // where the rider ends up on screen
+        int i = 0;
+        if (l != null) {
+            double lat = l.getLatitude(), lon = l.getLongitude();
+            c.save();
+            if (!dash) {   // tilt the map for a driving view
+                Matrix tilt = new Matrix();
+                tilt.setPolyToPoly(new float[]{0, 0, 320, 0, 320, 240, 0, 240}, 0,
+                        new float[]{55, 30, 265, 30, 400, 240, -80, 240}, 0, 4);
+                c.concat(tilt);
+                tilt.mapPoints(shown);
+            }
+            c.translate(meX, meY);
+            c.rotate(-heading);
+            if (map != null) {
+                float[] m = px(new double[]{mapLat, mapLon}, lat, lon);
+                Bitmap picture = look == null ? map : darkMap;
+                c.drawBitmap(picture, m[0] - picture.getWidth() / 2f, m[1] - picture.getHeight() / 2f, p);
+            }
+            p.setColor(Color.rgb(10, 90, 255)); p.setStrokeWidth(10); p.setStrokeCap(Paint.Cap.ROUND);
+            for (int k = 1; k < route.size(); k++) {
+                float[] a = px(route.get(k - 1), lat, lon), z = px(route.get(k), lat, lon);
+                c.drawLine(a[0], a[1], z[0], z[1], p);
+            }
+            c.restore();
+            if (!route.isEmpty()) i = nearest(lat, lon);
+        }
+        // position arrow (the tilt keeps the middle column in place)
+        float ax = shown[0], ay = shown[1];
+        Path me = new Path();
+        me.moveTo(ax, ay - 15); me.lineTo(ax + 15, ay + 13); me.lineTo(ax, ay + 7); me.lineTo(ax - 15, ay + 13); me.close();
+        p.setColor(dash ? Color.RED : Color.rgb(10, 90, 255)); c.drawPath(me, p);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(2); p.setColor(Color.WHITE); c.drawPath(me, p);
+        p.setStyle(Paint.Style.FILL);
+
+        String turnDist = "", turn = status, left = "--", eta = "--:--";
+        for (int k = 0; l != null && k < turns.size(); k++) {
+            int t = (int) turns.get(k)[0];
+            if (t <= i) continue;
+            float m = dist(l.getLatitude(), l.getLongitude(), route.get(i)[0], route.get(i)[1]);
+            for (int n = i; n < t; n++) m += dist(route.get(n)[0], route.get(n)[1], route.get(n + 1)[0], route.get(n + 1)[1]);
+            turnDist = m < 1000 ? (int) m + " m" : String.format(Locale.US, "%.1f km", m / 1000);
+            turn = words.get(k).split("\\|", -1)[0];
+            break;
+        }
+        int speed = l == null ? 0 : Math.round(l.getSpeed() * 3.6f);
+        java.text.SimpleDateFormat clock = new java.text.SimpleDateFormat("HH:mm", Locale.US);
+        if (l != null && !route.isEmpty()) {
+            float m = 0;
+            for (int n = i; n < route.size() - 1; n++) m += dist(route.get(n)[0], route.get(n)[1], route.get(n + 1)[0], route.get(n + 1)[1]);
+            left = String.format(Locale.US, "%.1f km", m / 1000);
+            eta = clock.format(new Date(System.currentTimeMillis() + (long) (m * secPerMetre * 1000)));
+            info = left + " left, arrive " + eta + ", " + speed + " km/h";
+        }
+        int battery = getSystemService(android.os.BatteryManager.class).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY);
+        String[] song = playing();
+        int navy = Color.rgb(12, 24, 60), white = Color.WHITE;
+        int panel = dash ? Color.argb(240, 240, 244, 250) : Color.argb(185, 20, 28, 40);
+        int ink = dash ? navy : white;
+
+        // top: battery and time
+        p.setColor(panel); c.drawRoundRect(new RectF(4, 4, 74, 28), 12, 12, p); c.drawRoundRect(new RectF(256, 4, 316, 28), 12, 12, p);
+        p.setColor(ink); p.setTextSize(16); p.setFakeBoldText(true);
+        c.drawText(battery + "%", 24, 22, p);
+        c.drawRect(10, 11, 18, 23, p);
+        c.drawText(clock.format(new Date()), 266, 22, p);
+
+        // speed gauge
+        float gx = 60, gy = dash ? 100 : 92, r = 50;
+        p.setColor(panel); c.drawCircle(gx, gy, r + 6, p);
+        RectF ring = new RectF(gx - r, gy - r, gx + r, gy + r);
+        p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(8);
+        p.setColor(Color.rgb(160, 180, 220)); c.drawArc(ring, 135, 270, false, p);
+        p.setColor(Color.rgb(10, 100, 255)); c.drawArc(ring, 135, 270 * Math.min(speed, 100) / 100f, false, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setTextAlign(Paint.Align.CENTER);
+        p.setColor(ink); p.setTextSize(42); c.drawText("" + speed, gx, gy + 12, p);
+        p.setTextSize(13); c.drawText("km/h", gx, gy + 30, p);
+        p.setTextAlign(Paint.Align.LEFT);
+
+        if (dash) {
+            p.setColor(navy); c.drawRoundRect(new RectF(100, 4, 244, 58), 16, 16, p);
+            c.save(); c.translate(84, -8); turnArrow(c, p, turn); c.restore();
+            p.setColor(white); p.setTextSize(22); fit(c, p, turnDist, 148, 30, 92);
+            p.setTextSize(13); fit(c, p, turn, 148, 49, 92);
+            p.setColor(navy); c.drawRoundRect(new RectF(8, 162, 116, 190), 14, 14, p);
+            p.setColor(white); p.setTextSize(14); c.drawText(String.format(Locale.US, "Trip %.1f km", tripMetres / 1000), 18, 181, p);
+        }
+
+        // bottom bar
+        p.setColor(panel); c.drawRoundRect(new RectF(4, 196, 316, 236), 18, 18, p);
+        p.setColor(ink); p.setFakeBoldText(false); p.setTextSize(12);
+        c.drawText("ETA", 18, 211, p); c.drawText("Distance", 92, 211, p);
+        p.setFakeBoldText(true); p.setTextSize(16);
+        c.drawText(eta, 18, 229, p); c.drawText(left, 92, 229, p);
+        if (song != null) {   // music takes the right side while playing
+            p.setTextSize(13); fit(c, p, "\u266A " + song[0], 180, 212, 126);
+            p.setFakeBoldText(false); p.setTextSize(11); fit(c, p, song[1], 180, 229, 126);
+        } else {
+            p.setFakeBoldText(false); p.setTextSize(12); c.drawText("Phone battery", 180, 211, p);
+            p.setFakeBoldText(true); p.setTextSize(16); c.drawText(battery + "%", 180, 229, p);
+        }
+        if (System.currentTimeMillis() < Alerts.until) {
+            p.setColor(Color.rgb(0, 130, 60)); c.drawRoundRect(new RectF(4, 160, 316, 192), 10, 10, p);
+            p.setColor(white); p.setTextSize(16); fit(c, p, Alerts.text, 12, 182, 296);
+        }
+        if (map == null || !mapError.isEmpty()) {
+            p.setColor(Color.RED); p.setTextSize(12); c.drawText(mapError, 124, 74, p);
+        }
+        return bmp;
+    }
+
+    // title and artist of the music that is playing, or null
+    String[] playing() {
+        try {
+            for (android.media.session.MediaController m : getSystemService(android.media.session.MediaSessionManager.class)
+                    .getActiveSessions(new ComponentName(this, Alerts.class))) {
+                android.media.session.PlaybackState state = m.getPlaybackState();
+                android.media.MediaMetadata d = m.getMetadata();
+                if (d == null || state == null || state.getState() != android.media.session.PlaybackState.STATE_PLAYING) continue;
+                String title = d.getString(android.media.MediaMetadata.METADATA_KEY_TITLE);
+                String artist = d.getString(android.media.MediaMetadata.METADATA_KEY_ARTIST);
+                if (title != null) return new String[]{title, artist == null ? "" : artist};
+            }
+        } catch (SecurityException e) { /* access not allowed yet */ }
+        return null;
+    }
+
+    Bitmap brighten(Bitmap bmp) {
+        float add = (getSharedPreferences("nav", 0).getInt("level", 50) - 50) * 1.6f;
+        if (add == 0) return bmp;
+        Paint lift = new Paint();
+        lift.setColorFilter(new ColorMatrixColorFilter(new float[]{
+                1, 0, 0, 0, add,  0, 1, 0, 0, add,  0, 0, 1, 0, add,  0, 0, 0, 1, 0}));
+        Bitmap lit = Bitmap.createBitmap(320, 240, Bitmap.Config.RGB_565);
+        new Canvas(lit).drawBitmap(bmp, 0, 0, lift);
+        return lit;
+    }
+
     synchronized Bitmap draw() {
+        String face = getSharedPreferences("nav", 0).getString("face", "classic");
+        return brighten(face.equals("classic") ? classic() : face(face));
+    }
+
+    Bitmap classic() {
         Bitmap bmp = Bitmap.createBitmap(320, 240, Bitmap.Config.RGB_565);
         Canvas c = new Canvas(bmp);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
@@ -288,15 +451,7 @@ public class NavService extends Service implements LocationListener {
         if (map == null || !mapError.isEmpty()) {
             p.setColor(Color.RED); p.setTextSize(13); c.drawText(mapError, 8, 196, p);
         }
-        // image brightness: 50 = unchanged, lower = darker, higher = lighter
-        float add = (getSharedPreferences("nav", 0).getInt("level", 50) - 50) * 1.6f;
-        if (add == 0) return bmp;
-        Paint lift = new Paint();
-        lift.setColorFilter(new ColorMatrixColorFilter(new float[]{
-                1, 0, 0, 0, add,  0, 1, 0, 0, add,  0, 0, 1, 0, add,  0, 0, 0, 1, 0}));
-        Bitmap out = Bitmap.createBitmap(320, 240, Bitmap.Config.RGB_565);
-        new Canvas(out).drawBitmap(bmp, 0, 0, lift);
-        return out;
+        return bmp;
     }
 
     JSONObject layout = new JSONObject();

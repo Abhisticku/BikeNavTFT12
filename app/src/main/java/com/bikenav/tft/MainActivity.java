@@ -104,6 +104,8 @@ public class MainActivity extends Activity {
     @JavascriptInterface public void setLayout(String json) { p.edit().putString("layout", json).apply(); }
     @JavascriptInterface public String getTheme2() { return p.getString("theme", "light"); }
     @JavascriptInterface public void setTheme2(String t) { p.edit().putString("theme", t).apply(); }
+    @JavascriptInterface public String getFace() { return p.getString("face", "classic"); }
+    @JavascriptInterface public void setFace(String f) { p.edit().putString("face", f).apply(); }
     @JavascriptInterface public String info() { return NavService.info; }
     @JavascriptInterface public void locate() {
         runOnUiThread(() -> {
