@@ -209,7 +209,7 @@ public class NavService extends Service implements LocationListener {
         if (l != null) {
             double lat = l.getLatitude(), lon = l.getLongitude();
             c.save();
-            if (!dash) {   // tilt the map for a driving view
+            if (face.equals("cruise")) {   // tilt the map for a driving view
                 Matrix tilt = new Matrix();
                 tilt.setPolyToPoly(new float[]{0, 0, 320, 0, 320, 240, 0, 240}, 0,
                         new float[]{55, 30, 265, 30, 400, 240, -80, 240}, 0, 4);
@@ -343,9 +343,144 @@ public class NavService extends Service implements LocationListener {
         return lit;
     }
 
+    // faces m1..m5: map, then the artwork from assets, then live values (positions in faces.json)
+    final Map<String, Bitmap> art = new HashMap<>();
+    JSONObject faces;
+
+    Bitmap asset(String name) throws Exception {
+        Bitmap b = art.get(name);
+        if (b == null) try (InputStream in = getAssets().open(name + ".png")) { b = BitmapFactory.decodeStream(in); art.put(name, b); }
+        return b;
+    }
+
+    Bitmap mock(String name) {
+        Bitmap bmp = Bitmap.createBitmap(320, 240, Bitmap.Config.RGB_565);
+        Canvas c = new Canvas(bmp);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        c.drawColor(Color.rgb(221, 221, 221));
+        try {
+            if (faces == null) try (BufferedReader r = new BufferedReader(new InputStreamReader(getAssets().open("faces.json")))) { faces = new JSONObject(r.readLine()); }
+            JSONObject f = faces.getJSONObject(name);
+            boolean turns_on = getSharedPreferences("nav", 0).getBoolean("turns", true);
+            float ax = f.getJSONArray("rider").getInt(0), ay = f.getJSONArray("rider").getInt(1);
+            Location l = here;
+            int i = 0;
+            if (l != null) {
+                double lat = l.getLatitude(), lon = l.getLongitude();
+                c.save();
+                c.translate(ax, ay);
+                c.rotate(-heading);
+                if (map != null) {
+                    float[] m = px(new double[]{mapLat, mapLon}, lat, lon);
+                    c.drawBitmap(map, m[0] - map.getWidth() / 2f, m[1] - map.getHeight() / 2f, p);
+                }
+                p.setColor(Color.rgb(10, 100, 255)); p.setStrokeWidth(11); p.setStrokeCap(Paint.Cap.ROUND);
+                for (int k = 1; k < route.size(); k++) {
+                    float[] a = px(route.get(k - 1), lat, lon), z = px(route.get(k), lat, lon);
+                    c.drawLine(a[0], a[1], z[0], z[1], p);
+                }
+                c.restore();
+                if (!route.isEmpty()) i = nearest(lat, lon);
+            }
+            Path me = new Path();
+            me.moveTo(ax, ay - 17); me.lineTo(ax + 17, ay + 13); me.lineTo(ax, ay + 7); me.lineTo(ax - 17, ay + 13); me.close();
+            p.setColor(Color.rgb(230, 25, 40)); c.drawPath(me, p);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3); p.setColor(Color.WHITE); c.drawPath(me, p);
+            p.setStyle(Paint.Style.FILL);
+            c.drawBitmap(asset(name), 0, 0, p);
+            if (turns_on) c.drawBitmap(asset(name + "t"), 0, 0, p);
+
+            java.text.SimpleDateFormat clock = new java.text.SimpleDateFormat("HH:mm", Locale.US);
+            Map<String, String> v = new HashMap<>();
+            String left = "--", eta = "--:--", tdist = "", turn = "";
+            if (l != null && !route.isEmpty()) {
+                float m = 0;
+                for (int n = i; n < route.size() - 1; n++) m += dist(route.get(n)[0], route.get(n)[1], route.get(n + 1)[0], route.get(n + 1)[1]);
+                left = String.format(Locale.US, "%.1f km", m / 1000);
+                eta = clock.format(new Date(System.currentTimeMillis() + (long) (m * secPerMetre * 1000)));
+                for (int k = 0; k < turns.size(); k++) {
+                    int t = (int) turns.get(k)[0];
+                    if (t <= i) continue;
+                    float d = dist(l.getLatitude(), l.getLongitude(), route.get(i)[0], route.get(i)[1]);
+                    for (int n = i; n < t; n++) d += dist(route.get(n)[0], route.get(n)[1], route.get(n + 1)[0], route.get(n + 1)[1]);
+                    tdist = d < 1000 ? (int) d + " m" : String.format(Locale.US, "%.1f km", d / 1000);
+                    turn = words.get(k).split("\\|", -1)[0];
+                    break;
+                }
+            }
+            int speed = l == null ? 0 : Math.round(l.getSpeed() * 3.6f);
+            info = left + " left, arrive " + eta + ", " + speed + " km/h";
+            v.put("speed", "" + speed); v.put("kmh", "km/h"); v.put("left", left); v.put("eta", eta); v.put("etaL", "ETA " + eta); v.put("eta2", "ETA " + eta);
+            v.put("batt", getSystemService(android.os.BatteryManager.class).getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY) + "%");
+            v.put("time", clock.format(new Date())); v.put("trip", String.format(Locale.US, "%.1f km", tripMetres / 1000));
+            v.put("tdist", tdist); v.put("turn", turn); v.put("tline", tdist + " \u2022 " + turn); v.put("cont", "Continue"); v.put("for", "for " + left);
+
+            JSONArray ring = f.optJSONArray("ring");
+            if (ring != null) {
+                float x = ring.getInt(0), y = ring.getInt(1), r = ring.getInt(2);
+                RectF oval = new RectF(x - r, y - r, x + r, y + r);
+                p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(ring.getInt(3));
+                p.setColor(Color.rgb(170, 190, 230)); c.drawArc(oval, 140, 260, false, p);
+                p.setColor(Color.rgb(12, 104, 255)); c.drawArc(oval, 140, 260 * Math.min(speed, 100) / 100f, false, p);
+                p.setStyle(Paint.Style.FILL);
+            }
+            p.setFakeBoldText(true);
+            // the circle face shows the turn where the speed would be
+            if (name.equals("m1") && turns_on && !turn.isEmpty()) { v.put("speed", ""); v.put("kmh", ""); }
+            words(c, p, f.getJSONArray("texts"), v);
+            if (turns_on && !turn.isEmpty()) {
+                words(c, p, f.getJSONArray("ttexts"), v);
+                JSONArray at = f.getJSONArray("turn");
+                c.save();
+                c.translate(at.getInt(0), at.getInt(1));
+                c.scale((float) at.getDouble(2), (float) at.getDouble(2));
+                c.translate(-34, -38);
+                turnArrow(c, p, turn);
+                c.restore();
+            }
+            JSONArray north = f.optJSONArray("compass");
+            if (turns_on && north != null) {
+                c.save();
+                c.translate(north.getInt(0), north.getInt(1) + (name.equals("m3") ? 5 : 0));
+                c.rotate(-heading);
+                Path n = new Path();
+                n.moveTo(0, -12); n.lineTo(7, 9); n.lineTo(0, 4); n.lineTo(-7, 9); n.close();
+                p.setColor(name.equals("m4") ? Color.rgb(8, 22, 55) : Color.WHITE); c.drawPath(n, p);
+                c.restore();
+            }
+            String[] song = playing();
+            if (song != null) {
+                JSONArray box = f.getJSONArray("music");
+                p.setColor(Color.argb(235, 8, 22, 55));
+                c.drawRoundRect(new RectF(box.getInt(0), box.getInt(1), box.getInt(2), box.getInt(3)), 13, 13, p);
+                p.setColor(Color.WHITE); p.setTextSize(12);
+                fit(c, p, "\u266A " + song[0] + "  " + song[1], box.getInt(0) + 9, box.getInt(1) + 17, box.getInt(2) - box.getInt(0) - 16);
+            }
+            if (System.currentTimeMillis() < Alerts.until) {
+                p.setColor(Color.rgb(0, 130, 60)); c.drawRoundRect(new RectF(8, 150, 312, 184), 14, 14, p);
+                p.setColor(Color.WHITE); p.setTextSize(16); fit(c, p, Alerts.text, 18, 173, 284);
+            }
+            if (map == null || !mapError.isEmpty()) { p.setColor(Color.RED); p.setTextSize(11); c.drawText(mapError, 180, 70, p); }
+        } catch (Exception e) {
+            p.setColor(Color.RED); p.setTextSize(14); c.drawText("Face error: " + e.getClass().getSimpleName(), 10, 120, p);
+        }
+        return bmp;
+    }
+
+    void words(Canvas c, Paint p, JSONArray list, Map<String, String> v) throws JSONException {
+        for (int k = 0; k < list.length(); k++) {
+            JSONArray t = list.getJSONArray(k);
+            String key = t.getString(0), s = key.startsWith("=") ? key.substring(1) : v.get(key);
+            p.setTextSize(t.getInt(3)); p.setColor(Color.parseColor(t.getString(4)));
+            String align = t.getString(5);
+            float width = p.measureText(s);
+            c.drawText(s, t.getInt(1) - (align.equals("c") ? width / 2 : align.equals("r") ? width : 0), t.getInt(2), p);
+        }
+    }
+
     synchronized Bitmap draw() {
         String face = getSharedPreferences("nav", 0).getString("face", "classic");
-        return brighten(face.equals("classic") ? classic() : face(face));
+        return brighten(face.equals("classic") ? classic() : face.startsWith("m") ? mock(face) : face.equals("cruise") ? face(face) : face("dash"));
     }
 
     Bitmap classic() {

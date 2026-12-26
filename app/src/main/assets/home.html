@@ -231,7 +231,7 @@ const keep=()=>App.setLayout(JSON.stringify(L));
 const open_=document.createElement('button');open_.textContent='Screen settings';open_.style.cssText='width:100%;padding:14px;margin-top:10px';
 $('br').parentNode.after(open_);
 const S=document.createElement('div');S.style.cssText='display:none;position:fixed;inset:0;z-index:98;overflow:auto;background:#0b0f1a;color:#fff;padding:16px 16px 40px';
-S.innerHTML='<b style="font-size:20px">Device screen</b><div style="margin:10px 0;font-size:13px">Drag an item to move it.</div><div id="pv" style="position:relative;width:320px;height:240px;margin:auto;border-radius:10px;overflow:hidden"></div><div style="margin:6px 0">Screen face</div><div id="fc" style="display:flex;gap:8px"></div><div id="fn" style="font-size:12px;margin-top:6px"></div><div style="margin-top:14px">Colours</div><div id="th" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px"></div><div id="sw"></div><button id="rs" style="width:100%;padding:12px;margin-top:12px">Reset layout</button><button id="dn" style="width:100%;padding:14px;margin-top:10px">Done</button>';
+S.innerHTML='<b style="font-size:20px">Device screen</b><div style="margin:10px 0;font-size:13px">Drag an item to move it.</div><div id="pv" style="position:relative;width:320px;height:240px;margin:auto;border-radius:10px;overflow:hidden"></div><div style="margin:6px 0">Screen face</div><div id="fc" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px"></div><div id="fn" style="font-size:12px;margin-top:6px"></div><label style="display:flex;justify-content:space-between;margin-top:10px">Turn by turn and compass<input id="tn" type="checkbox" style="width:22px;height:22px"></label><div style="margin-top:14px">Colours</div><div id="th" style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px"></div><div id="sw"></div><button id="rs" style="width:100%;padding:12px;margin-top:12px">Reset layout</button><button id="dn" style="width:100%;padding:14px;margin-top:10px">Done</button>';
 document.body.append(S);
 const THEMES={light:['Light','#ddd','#06c'],dark:['Navy','#0c1c3a','#081022'],black:['Black','#000','#1c1c1e'],neon:['Neon','#0a0014','#2a0a4a'],amber:['Amber','#120b00','#3a2600'],forest:['Forest','#0b1f17','#143a2a'],contrast:['Contrast','#fff','#000']};
 function chips(){const T=THEMES[App.getTheme2()]||THEMES.light;$('pv').style.background=T[1];$('pv').textContent='';
@@ -252,12 +252,12 @@ if(o.on)[['Size','s',60,150],['Opacity','a',20,100]].forEach(([label,key,min,max
 const n=document.createElement('span');n.style.width='56px';n.textContent=label;const r=document.createElement('input');r.type='range';r.min=min;r.max=max;r.value=o[key]||100;r.style.cssText='flex:1;min-width:0';
 r.oninput=()=>{o[key]=+r.value;o.x=Math.max(0,Math.min(o.x,Math.round(320-it[4]*(o.s||100)/100)));o.y=Math.max(0,Math.min(o.y,Math.round(240-it[5]*(o.s||100)/100)));keep();chips();};l.append(n,r);card.append(l);});
 $('sw').append(card);});chips();}
-const FACES={classic:['Classic','Your current screen. Drag, resize and hide items below.'],dash:['Dashboard','Speedometer, turn, trip, ETA and music.'],cruise:['Cruise','Map first, no turn by turn. Speed, ETA and music.']};
-function faces(){const now=App.getFace();$('fc').textContent='';
+const FACES={classic:['Classic','Your current screen. Drag, resize and hide items below.'],dash:['Dashboard','Speedometer, turn, trip, ETA and music.'],cruise:['Cruise','Map first, no turn by turn. Speed, ETA and music.'],m1:['Circle','Speed circle, distance, ETA and blue wave.'],m2:['Navy panel','Big speed on a slanted navy panel.'],m3:['Open map','Mostly map, with distance and ETA.'],m4:['Speedo','Speedometer, trip and bottom bar.'],m5:['Sport','Angled speedometer panels and bottom bar.']};
+function faces(){let now=App.getFace();if(!FACES[now]){now="dash";App.setFace(now);}$("fc").textContent='';
 Object.entries(FACES).forEach(([k,f])=>{const x=document.createElement('button');x.textContent=(k===now?'✓ ':'')+f[0];x.style.cssText='flex:1;padding:12px 2px';x.onclick=()=>{App.setFace(k);faces();};$('fc').append(x);});
 $('fn').textContent=FACES[now][1];['pv','sw','rs'].forEach(i=>$(i).style.display=now==='classic'?'':'none');}
 open_.addEventListener('click',faces);
 open_.onclick=()=>{S.style.display='block';paint();};
 $('dn').onclick=()=>S.style.display='none';
 $('rs').onclick=()=>{L={};keep();paint();};
-</script><style>html,body{overflow-x:hidden!important;max-width:390px}#list>div{box-sizing:border-box;width:100%}#list button{flex:none}</style></body></html>
+</script><style>html,body{overflow-x:hidden!important;max-width:390px}#list>div{box-sizing:border-box;width:100%}#list button{flex:none}</style><script>$('tn').checked=App.getTurns();$('tn').onchange=()=>App.setTurns($('tn').checked);</script></body></html>
